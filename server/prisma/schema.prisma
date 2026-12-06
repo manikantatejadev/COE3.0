@@ -1,0 +1,1753 @@
+// COE3.0 HRMS — Prisma schema
+// ---------------------------------------------------------------------------
+// The demo runs on in-memory data (server/src/data) and does NOT require a
+// database. This schema is the production-ready target model.
+//
+// To connect PostgreSQL later:
+//   1. Set DATABASE_URL in .env
+//   2. npm run prisma:generate
+//   3. npm run prisma:migrate
+//   4. npm run prisma:seed
+//   5. Replace the demo repositories with Prisma repositories (docs/DATABASE.md)
+// ---------------------------------------------------------------------------
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ===========================================================================
+// Identity & access
+// ===========================================================================
+model Tenant {
+  id             String   @id @default(cuid())
+  name           String
+  slug           String   @unique
+  domain         String?
+  logoUrl        String?
+  timezone       String   @default("Asia/Kolkata")
+  currency       String   @default("INR")
+  fiscalYearStart Int     @default(4)
+  brandColor     String   @default("#7c5cfc")
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  users          User[]
+  roles          Role[]
+  employees      Employee[]
+  departments    Department[]
+  locations      Location[]
+  policies       PolicyVersion[]
+  integrations   Integration[]
+  auditEvents    AuditEvent[]
+
+  @@map("tenants")
+}
+
+model User {
+  id           String    @id @default(cuid())
+  tenantId     String
+  email        String
+  passwordHash String
+  employeeId   String?   @unique
+  status       String    @default("Active")
+  mfaEnabled   Boolean   @default(false)
+  lastLoginAt  DateTime?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  tenant       Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  roles        UserRole[]
+  sessions     Session[]
+  notifications Notification[]
+
+  @@unique([tenantId, email])
+  @@index([tenantId, status])
+  @@map("users")
+}
+
+model Role {
+  id          String   @id @default(cuid())
+  tenantId    String
+  key         String
+  name        String
+  description String?
+  scope       String   @default("self")
+  isSystem    Boolean  @default(false)
+  createdAt   DateTime @default(now())
+
+  tenant      Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  users       UserRole[]
+  permissions RolePermission[]
+
+  @@unique([tenantId, key])
+  @@map("roles")
+}
+
+model Permission {
+  id          String   @id @default(cuid())
+  key         String   @unique
+  module      String
+  action      String
+  description String?
+
+  roles       RolePermission[]
+
+  @@index([module, action])
+  @@map("permissions")
+}
+
+model UserRole {
+  id     String @id @default(cuid())
+  userId String
+  roleId String
+  scope  String @default("self")
+
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role   Role   @relation(fields: [roleId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, roleId])
+  @@map("user_roles")
+}
+
+model RolePermission {
+  id           String @id @default(cuid())
+  roleId       String
+  permissionId String
+  scope        String @default("self")
+
+  role         Role       @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  permission   Permission @relation(fields: [permissionId], references: [id], onDelete: Cascade)
+
+  @@unique([roleId, permissionId])
+  @@map("role_permissions")
+}
+
+model Session {
+  id        String   @id @default(cuid())
+  userId    String
+  tokenHash String   @unique
+  ip        String?
+  userAgent String?
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, expiresAt])
+  @@map("sessions")
+}
+
+model Delegation {
+  id         String   @id @default(cuid())
+  tenantId   String
+  fromUserId String
+  toUserId   String
+  module     String
+  startsAt   DateTime
+  endsAt     DateTime
+  reason     String?
+  status     String   @default("Active")
+  createdAt  DateTime @default(now())
+
+  @@index([tenantId, module, status])
+  @@map("delegations")
+}
+
+model AccessAudit {
+  id         String   @id @default(cuid())
+  tenantId   String
+  actorId    String?
+  action     String
+  targetType String
+  targetId   String?
+  metadata   Json?
+  createdAt  DateTime @default(now())
+
+  @@index([tenantId, createdAt])
+  @@map("access_audits")
+}
+
+// ===========================================================================
+// Organization
+// ===========================================================================
+model LegalEntity {
+  id        String  @id @default(cuid())
+  tenantId  String
+  name      String
+  code      String
+  country   String  @default("India")
+  taxId     String?
+  address   String?
+  status    String  @default("Active")
+
+  @@unique([tenantId, code])
+  @@map("legal_entities")
+}
+
+model BusinessUnit {
+  id             String  @id @default(cuid())
+  tenantId       String
+  legalEntityId  String?
+  name           String
+  code           String
+  headEmployeeId String?
+
+  @@unique([tenantId, code])
+  @@map("business_units")
+}
+
+model Department {
+  id             String  @id @default(cuid())
+  tenantId       String
+  businessUnitId String?
+  parentId       String?
+  costCenterId   String?
+  name           String
+  code           String
+  color          String  @default("#7c5cfc")
+  headEmployeeId String?
+
+  tenant         Tenant  @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, code])
+  @@map("departments")
+}
+
+model Team {
+  id             String  @id @default(cuid())
+  tenantId       String
+  departmentId   String
+  name           String
+  leadEmployeeId String?
+
+  @@map("teams")
+}
+
+model Location {
+  id        String  @id @default(cuid())
+  tenantId  String
+  name      String
+  type      String  @default("Office")
+  country   String  @default("India")
+  timezone  String  @default("Asia/Kolkata")
+  address   String?
+  geofence  Json?
+
+  tenant    Tenant  @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@map("locations")
+}
+
+model JobTitle {
+  id        String  @id @default(cuid())
+  tenantId  String
+  name      String
+  grade     String?
+  band      String?
+
+  @@map("job_titles")
+}
+
+model CostCenter {
+  id              String  @id @default(cuid())
+  tenantId        String
+  name            String
+  code            String
+  ownerEmployeeId String?
+
+  @@unique([tenantId, code])
+  @@map("cost_centers")
+}
+
+// ===========================================================================
+// Employee
+// ===========================================================================
+model Employee {
+  id            String    @id @default(cuid())
+  tenantId      String
+  code          String
+  firstName     String
+  lastName      String
+  email         String
+  phone         String?
+  gender        String?
+  dob           DateTime?
+  address       String?
+  about         String?
+  status        String    @default("Active")
+  joinDate      DateTime
+  exitDate      DateTime?
+  employmentType String   @default("Full-time")
+  workMode      String    @default("Hybrid")
+  locationId    String?
+  departmentId  String?
+  managerId     String?
+  designation   String
+  grade         String?
+  salaryAnnual  Decimal?  @db.Decimal(12, 2)
+  currency      String    @default("INR")
+  bankName      String?
+  bankAccountMasked String?
+  taxId         String?
+  uan           String?
+  avatarUrl     String?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  tenant        Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  manager       Employee? @relation("EmployeeManager", fields: [managerId], references: [id], onDelete: SetNull)
+  reports       Employee[] @relation("EmployeeManager")
+
+  employments   Employment[]
+  contacts      EmployeeContact[]
+  documents     EmployeeDocument[]
+  skills        EmployeeSkill[]
+  changes       EmployeeChange[]
+  statusHistory EmployeeStatusHistory[]
+  attendance    AttendanceDay[]
+  punches       Punch[]
+  attendanceRequests AttendanceRequest[]
+  leaveBalances LeaveBalance[]
+  leaveRequests LeaveRequest[]
+  leaveLedger   LeaveLedger[]
+  timesheets    Timesheet[]
+  timesheetEntries TimesheetEntry[]
+  compensations EmployeeCompensation[]
+  payslips      Payslip[]
+  payments      Payment[]
+  taxRecords    TaxRecord[]
+  applications  Application[]
+  onboarding    OnboardingCase[] @relation("OnboardingEmployee")
+  goals         Goal[]
+  reviews       Review[]
+  feedbackSent  Feedback[] @relation("FeedbackFrom")
+  feedbackReceived Feedback[] @relation("FeedbackTo")
+  enrollments   Enrollment[]
+  certificates  Certificate[]
+  expenseClaims ExpenseClaim[]
+  advances      Advance[]
+  tickets       Ticket[]
+  assets        AssetAssignment[]
+  assetRequests AssetRequest[]
+  acknowledgements PolicyAcknowledgement[]
+
+  @@unique([tenantId, code])
+  @@unique([tenantId, email])
+  @@index([tenantId, departmentId])
+  @@index([tenantId, managerId])
+  @@map("employees")
+}
+
+model Employment {
+  id            String   @id @default(cuid())
+  employeeId    String
+  legalEntityId String?
+  departmentId  String?
+  designation   String
+  managerId     String?
+  employmentType String  @default("Full-time")
+  startDate     DateTime
+  endDate       DateTime?
+  status        String   @default("Active")
+  grade         String?
+
+  employee      Employee @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+
+  @@index([employeeId, startDate])
+  @@map("employments")
+}
+
+model EmployeeContact {
+  id         String  @id @default(cuid())
+  employeeId String
+  name       String
+  relation   String?
+  phone      String?
+  email      String?
+  address    String?
+  isEmergency Boolean @default(false)
+
+  employee   Employee @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+
+  @@map("employee_contacts")
+}
+
+model EmployeeDocument {
+  id         String    @id @default(cuid())
+  employeeId String
+  category   String
+  name       String
+  fileUrl    String
+  version    Int       @default(1)
+  expiryDate DateTime?
+  verified   Boolean   @default(false)
+  uploadedAt DateTime  @default(now())
+
+  employee   Employee  @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+
+  @@index([employeeId, category])
+  @@map("employee_documents")
+}
+
+model EmployeeSkill {
+  id         String @id @default(cuid())
+  employeeId String
+  skillId    String
+  level      String @default("Intermediate")
+  years      Decimal? @db.Decimal(4, 1)
+
+  employee   Employee @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  skill      Skill    @relation(fields: [skillId], references: [id], onDelete: Cascade)
+
+  @@unique([employeeId, skillId])
+  @@map("employee_skills")
+}
+
+model Skill {
+  id        String @id @default(cuid())
+  name      String @unique
+  category  String?
+  employees EmployeeSkill[]
+
+  @@map("skills")
+}
+
+model EmployeeChange {
+  id            String   @id @default(cuid())
+  employeeId    String
+  type          String
+  effectiveDate DateTime
+  fromValue     Json?
+  toValue       Json?
+  reason        String?
+  status        String   @default("Pending")
+  requestedBy   String?
+  approvedBy    String?
+  createdAt     DateTime @default(now())
+
+  employee      Employee @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+
+  @@index([employeeId, effectiveDate])
+  @@map("employee_changes")
+}
+
+model EmployeeStatusHistory {
+  id            String   @id @default(cuid())
+  employeeId    String
+  status        String
+  effectiveDate DateTime
+  reason        String?
+  createdAt     DateTime @default(now())
+
+  employee      Employee @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+
+  @@map("employee_status_history")
+}
+
+// ===========================================================================
+// Time, attendance & leave
+// ===========================================================================
+model Shift {
+  id           String @id @default(cuid())
+  tenantId     String
+  name         String
+  startTime    String
+  endTime      String
+  breakMinutes Int    @default(60)
+  graceMinutes Int    @default(15)
+  color        String @default("#7c5cfc")
+
+  @@map("shifts")
+}
+
+model ShiftAssignment {
+  id         String   @id @default(cuid())
+  employeeId String
+  shiftId    String
+  fromDate   DateTime
+  toDate     DateTime?
+
+  @@index([employeeId, fromDate])
+  @@map("shift_assignments")
+}
+
+model Holiday {
+  id         String   @id @default(cuid())
+  tenantId   String
+  locationId String?
+  date       DateTime
+  name       String
+  type       String   @default("Public holiday")
+
+  @@index([tenantId, date])
+  @@map("holidays")
+}
+
+model AttendanceDay {
+  id           String   @id @default(cuid())
+  employeeId   String
+  date         DateTime
+  shiftId      String?
+  status       String
+  firstIn      String?
+  lastOut      String?
+  hours        Decimal  @default(0) @db.Decimal(5, 2)
+  breakMinutes Int      @default(60)
+  source       String   @default("Web")
+  note         String?
+
+  employee     Employee @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+
+  @@unique([employeeId, date])
+  @@index([date, status])
+  @@map("attendance_days")
+}
+
+model Punch {
+  id         String   @id @default(cuid())
+  employeeId String
+  at         DateTime
+  type       String
+  source     String   @default("Web")
+  deviceId   String?
+  latitude   Decimal? @db.Decimal(10, 6)
+  longitude  Decimal? @db.Decimal(10, 6)
+
+  employee   Employee @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+
+  @@index([employeeId, at])
+  @@map("punches")
+}
+
+model AttendanceRequest {
+  id            String   @id @default(cuid())
+  employeeId    String
+  date          DateTime
+  type          String
+  reason        String?
+  requestedIn   String?
+  requestedOut  String?
+  status        String   @default("Pending")
+  approverId    String?
+  decisionNote  String?
+  createdAt     DateTime @default(now())
+  decidedAt     DateTime?
+
+  employee      Employee @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+
+  @@index([employeeId, status])
+  @@map("attendance_requests")
+}
+
+model LeavePolicy {
+  id               String   @id @default(cuid())
+  tenantId         String
+  name             String
+  code             String
+  annualQuota      Decimal  @db.Decimal(5, 1)
+  accrual          String   @default("Monthly")
+  carryForward     Boolean  @default(false)
+  requiresDocument Boolean  @default(false)
+  noticeDays       Int      @default(0)
+  version          String   @default("v1")
+  effectiveFrom    DateTime
+  active           Boolean  @default(true)
+
+  balances         LeaveBalance[]
+  requests         LeaveRequest[]
+  ledger           LeaveLedger[]
+
+  @@unique([tenantId, code, version])
+  @@map("leave_policies")
+}
+
+model LeaveBalance {
+  id         String @id @default(cuid())
+  employeeId String
+  policyId   String
+  year       Int
+  total      Decimal @db.Decimal(5, 1)
+  used       Decimal @default(0) @db.Decimal(5, 1)
+  pending    Decimal @default(0) @db.Decimal(5, 1)
+  available  Decimal @db.Decimal(5, 1)
+
+  employee   Employee    @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  policy     LeavePolicy @relation(fields: [policyId], references: [id], onDelete: Cascade)
+
+  @@unique([employeeId, policyId, year])
+  @@map("leave_balances")
+}
+
+model LeaveRequest {
+  id            String   @id @default(cuid())
+  employeeId    String
+  policyId      String
+  fromDate      DateTime
+  toDate        DateTime
+  days          Decimal  @db.Decimal(4, 1)
+  reason        String?
+  status        String   @default("Pending")
+  approverId    String?
+  attachmentUrl String?
+  appliedAt     DateTime @default(now())
+  decidedAt     DateTime?
+
+  employee      Employee    @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  policy        LeavePolicy @relation(fields: [policyId], references: [id])
+
+  @@index([employeeId, status])
+  @@index([fromDate, toDate])
+  @@map("leave_requests")
+}
+
+model LeaveLedger {
+  id           String   @id @default(cuid())
+  employeeId   String
+  policyId     String
+  requestId    String?
+  delta        Decimal  @db.Decimal(5, 1)
+  balanceAfter Decimal  @db.Decimal(5, 1)
+  event        String
+  createdAt    DateTime @default(now())
+
+  employee     Employee    @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  policy       LeavePolicy @relation(fields: [policyId], references: [id])
+
+  @@index([employeeId, createdAt])
+  @@map("leave_ledger")
+}
+
+// ===========================================================================
+// Projects & timesheets
+// ===========================================================================
+model Project {
+  id          String   @id @default(cuid())
+  tenantId    String
+  code        String
+  name        String
+  client      String?
+  managerId   String?
+  status      String   @default("Active")
+  billable    Boolean  @default(true)
+  rate        Decimal? @db.Decimal(10, 2)
+  budget      Decimal? @db.Decimal(14, 2)
+  spent       Decimal  @default(0) @db.Decimal(14, 2)
+  startDate   DateTime?
+  endDate     DateTime?
+  description String?
+  color       String   @default("#7c5cfc")
+
+  members     ProjectMember[]
+  tasks       TimesheetTask[]
+  entries     TimesheetEntry[]
+  rates       BillableRate[]
+
+  @@unique([tenantId, code])
+  @@map("projects")
+}
+
+model ProjectMember {
+  id                String @id @default(cuid())
+  projectId         String
+  employeeId        String
+  role              String @default("Member")
+  allocationPercent Int    @default(100)
+
+  project           Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@unique([projectId, employeeId])
+  @@map("project_members")
+}
+
+model TimesheetTask {
+  id            String   @id @default(cuid())
+  projectId     String
+  name          String
+  billable      Boolean  @default(true)
+  estimateHours Decimal? @db.Decimal(6, 1)
+  assigneeId    String?
+  dueDate       DateTime?
+
+  project       Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  entries       TimesheetEntry[]
+
+  @@map("timesheet_tasks")
+}
+
+model TimesheetPolicy {
+  id                 String @id @default(cuid())
+  tenantId           String
+  name               String
+  cadence            String @default("Weekly")
+  submissionDeadline String?
+  minHours           Decimal @default(8) @db.Decimal(4, 1)
+  maxHours           Decimal @default(12) @db.Decimal(4, 1)
+  lockDays           Int     @default(14)
+
+  @@map("timesheet_policies")
+}
+
+model Timesheet {
+  id         String    @id @default(cuid())
+  employeeId String
+  weekStart  DateTime
+  status     String    @default("Draft")
+  totalHours Decimal   @default(0) @db.Decimal(6, 2)
+  submittedAt DateTime?
+  approvedAt DateTime?
+  approverId String?
+
+  employee   Employee   @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  entries    TimesheetEntry[]
+  approvals  TimesheetApproval[]
+
+  @@unique([employeeId, weekStart])
+  @@map("timesheets")
+}
+
+model TimesheetEntry {
+  id          String   @id @default(cuid())
+  timesheetId String?
+  employeeId  String
+  projectId   String
+  taskId      String?
+  date        DateTime
+  hours       Decimal  @db.Decimal(5, 2)
+  description String?
+  billable    Boolean  @default(true)
+  status      String   @default("Draft")
+  submittedAt DateTime?
+
+  timesheet   Timesheet?     @relation(fields: [timesheetId], references: [id], onDelete: Cascade)
+  employee    Employee       @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  project     Project        @relation(fields: [projectId], references: [id])
+  task        TimesheetTask? @relation(fields: [taskId], references: [id], onDelete: SetNull)
+
+  @@index([employeeId, date])
+  @@index([projectId, date])
+  @@map("timesheet_entries")
+}
+
+model TimesheetApproval {
+  id          String   @id @default(cuid())
+  timesheetId String
+  approverId  String
+  decision    String
+  note        String?
+  decidedAt   DateTime @default(now())
+
+  timesheet   Timesheet @relation(fields: [timesheetId], references: [id], onDelete: Cascade)
+
+  @@map("timesheet_approvals")
+}
+
+model BillableRate {
+  id            String   @id @default(cuid())
+  projectId     String
+  role          String
+  rate          Decimal  @db.Decimal(10, 2)
+  currency      String   @default("INR")
+  effectiveFrom DateTime
+
+  project       Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@map("billable_rates")
+}
+
+// ===========================================================================
+// Payroll
+// ===========================================================================
+model PayGroup {
+  id         String @id @default(cuid())
+  tenantId   String
+  name       String
+  frequency  String @default("Monthly")
+  currency   String @default("INR")
+  cutOffDay  Int    @default(24)
+  payDay     Int    @default(0)
+
+  @@map("pay_groups")
+}
+
+model SalaryStructure {
+  id            String   @id @default(cuid())
+  tenantId      String
+  name          String
+  description   String?
+  effectiveFrom DateTime
+
+  components    SalaryComponent[]
+
+  @@map("salary_structures")
+}
+
+model SalaryComponent {
+  id           String  @id @default(cuid())
+  structureId  String
+  name         String
+  type         String
+  taxable      Boolean @default(true)
+  calculation  String  @default("Fixed")
+  amount       Decimal @default(0) @db.Decimal(12, 2)
+  percent      Decimal @default(0) @db.Decimal(5, 2)
+
+  structure    SalaryStructure @relation(fields: [structureId], references: [id], onDelete: Cascade)
+
+  @@map("salary_components")
+}
+
+model EmployeeCompensation {
+  id             String   @id @default(cuid())
+  employeeId     String
+  structureId    String?
+  annualCtc      Decimal  @db.Decimal(12, 2)
+  effectiveFrom  DateTime
+  effectiveTo    DateTime?
+  revisionReason String?
+  approvedBy     String?
+
+  employee       Employee @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+
+  @@index([employeeId, effectiveFrom])
+  @@map("employee_compensations")
+}
+
+model PayrollPeriod {
+  id         String   @id @default(cuid())
+  tenantId   String
+  name       String
+  startDate  DateTime
+  endDate    DateTime
+  cutOffDate DateTime
+  payDate    DateTime
+  status     String   @default("Draft")
+
+  runs       PayrollRun[]
+  inputs     PayrollInput[]
+
+  @@map("payroll_periods")
+}
+
+model PayrollInput {
+  id         String   @id @default(cuid())
+  periodId   String
+  employeeId String
+  type       String
+  amount     Decimal  @db.Decimal(12, 2)
+  source     String?
+  status     String   @default("Pending")
+  note       String?
+
+  period     PayrollPeriod @relation(fields: [periodId], references: [id], onDelete: Cascade)
+
+  @@index([periodId, status])
+  @@map("payroll_inputs")
+}
+
+model PayrollRun {
+  id              String   @id @default(cuid())
+  periodId        String
+  status          String   @default("Draft")
+  runBy           String?
+  calculatedAt    DateTime?
+  approvedAt      DateTime?
+  paidAt          DateTime?
+  gross           Decimal  @default(0) @db.Decimal(14, 2)
+  deductions      Decimal  @default(0) @db.Decimal(14, 2)
+  net             Decimal  @default(0) @db.Decimal(14, 2)
+  employerCost    Decimal  @default(0) @db.Decimal(14, 2)
+  variancePercent Decimal  @default(0) @db.Decimal(5, 2)
+
+  period          PayrollPeriod @relation(fields: [periodId], references: [id], onDelete: Cascade)
+  payslips        Payslip[]
+  payments        Payment[]
+
+  @@map("payroll_runs")
+}
+
+model Payslip {
+  id          String    @id @default(cuid())
+  runId       String
+  employeeId  String
+  month       String
+  gross       Decimal   @db.Decimal(12, 2)
+  deductions  Decimal   @db.Decimal(12, 2)
+  net         Decimal   @db.Decimal(12, 2)
+  currency    String    @default("INR")
+  status      String    @default("Processing")
+  paidOn      DateTime?
+  breakdown   Json?
+  generatedAt DateTime  @default(now())
+
+  run         PayrollRun @relation(fields: [runId], references: [id], onDelete: Cascade)
+  employee    Employee   @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+
+  @@unique([runId, employeeId])
+  @@index([employeeId, month])
+  @@map("payslips")
+}
+
+model Payment {
+  id         String   @id @default(cuid())
+  runId      String
+  employeeId String
+  amount     Decimal  @db.Decimal(12, 2)
+  method     String   @default("NEFT")
+  reference  String?
+  status     String   @default("Pending")
+  paidAt     DateTime?
+
+  run        PayrollRun @relation(fields: [runId], references: [id], onDelete: Cascade)
+  employee   Employee   @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+
+  @@index([runId, status])
+  @@map("payments")
+}
+
+model TaxRecord {
+  id            String  @id @default(cuid())
+  employeeId    String
+  financialYear String
+  regime        String  @default("New")
+  taxableIncome Decimal @default(0) @db.Decimal(12, 2)
+  taxPaid       Decimal @default(0) @db.Decimal(12, 2)
+  documentUrl   String?
+
+  employee      Employee @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+
+  @@unique([employeeId, financialYear])
+  @@map("tax_records")
+}
+
+// ===========================================================================
+// Hiring & onboarding
+// ===========================================================================
+model Requisition {
+  id              String   @id @default(cuid())
+  tenantId        String
+  title           String
+  departmentId    String?
+  locationId      String?
+  headcount       Int      @default(1)
+  filled          Int      @default(0)
+  status          String   @default("Open")
+  priority        String   @default("Medium")
+  hiringManagerId String?
+  recruiterId     String?
+  budget          String?
+  targetDate      DateTime?
+  description     String?
+  createdOn       DateTime @default(now())
+
+  openings        JobOpening[]
+  applications    Application[]
+  offers          Offer[]
+
+  @@index([tenantId, status])
+  @@map("requisitions")
+}
+
+model JobOpening {
+  id             String   @id @default(cuid())
+  requisitionId  String
+  title          String
+  description    String?
+  skills         Json?
+  experienceMin  Int?
+  experienceMax  Int?
+  employmentType String   @default("Full-time")
+  salaryMin      Decimal? @db.Decimal(12, 2)
+  salaryMax      Decimal? @db.Decimal(12, 2)
+  channels       Json?
+  status         String   @default("Published")
+
+  requisition    Requisition @relation(fields: [requisitionId], references: [id], onDelete: Cascade)
+
+  @@map("job_openings")
+}
+
+model Candidate {
+  id              String   @id @default(cuid())
+  tenantId        String
+  name            String
+  email           String
+  phone           String?
+  location        String?
+  source          String?
+  experienceYears Decimal? @db.Decimal(4, 1)
+  currentCompany  String?
+  expectedCtc     String?
+  resumeUrl       String?
+  consent         Boolean  @default(true)
+  stage           String   @default("Applied")
+  rating          Decimal? @db.Decimal(3, 1)
+  tags            Json?
+  notes           String?
+  createdAt       DateTime @default(now())
+
+  applications    Application[]
+  offers          Offer[]
+
+  @@index([tenantId, stage])
+  @@map("candidates")
+}
+
+model Application {
+  id            String   @id @default(cuid())
+  candidateId   String
+  requisitionId String
+  stage         String   @default("Applied")
+  appliedAt     DateTime @default(now())
+  recruiterId   String?
+  status        String   @default("Active")
+
+  candidate     Candidate   @relation(fields: [candidateId], references: [id], onDelete: Cascade)
+  requisition   Requisition @relation(fields: [requisitionId], references: [id], onDelete: Cascade)
+  interviews    Interview[]
+
+  @@unique([candidateId, requisitionId])
+  @@map("applications")
+}
+
+model Interview {
+  id              String   @id @default(cuid())
+  applicationId   String
+  round           String
+  scheduledAt     DateTime
+  durationMinutes Int      @default(45)
+  mode            String   @default("Video")
+  panel           Json?
+  status          String   @default("Scheduled")
+  feedbackDue     DateTime?
+
+  application     Application @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+  scorecards      Scorecard[]
+
+  @@index([scheduledAt, status])
+  @@map("interviews")
+}
+
+model Scorecard {
+  id            String   @id @default(cuid())
+  interviewId   String
+  interviewerId String
+  rating        Decimal  @db.Decimal(3, 1)
+  recommendation String?
+  notes         String?
+  submittedAt   DateTime @default(now())
+
+  interview     Interview @relation(fields: [interviewId], references: [id], onDelete: Cascade)
+
+  @@map("scorecards")
+}
+
+model Offer {
+  id            String   @id @default(cuid())
+  applicationId String?
+  candidateId   String
+  requisitionId String?
+  ctc           Decimal  @db.Decimal(12, 2)
+  joiningDate   DateTime
+  templateUrl   String?
+  status        String   @default("Draft")
+  releasedAt    DateTime?
+  expiresAt     DateTime?
+  approvedBy    String?
+
+  candidate     Candidate   @relation(fields: [candidateId], references: [id], onDelete: Cascade)
+  requisition   Requisition? @relation(fields: [requisitionId], references: [id], onDelete: SetNull)
+  approvals     OfferApproval[]
+
+  @@map("offers")
+}
+
+model OfferApproval {
+  id         String   @id @default(cuid())
+  offerId    String
+  approverId String
+  decision   String   @default("Pending")
+  note       String?
+  decidedAt  DateTime?
+
+  offer      Offer    @relation(fields: [offerId], references: [id], onDelete: Cascade)
+
+  @@map("offer_approvals")
+}
+
+model OnboardingCase {
+  id           String   @id @default(cuid())
+  tenantId     String
+  candidateId  String?
+  employeeId   String?
+  name         String
+  role         String
+  departmentId String?
+  locationId   String?
+  managerId    String?
+  buddyId      String?
+  startDate    DateTime
+  status       String   @default("In progress")
+  progress     Int      @default(0)
+  templateId   String?
+
+  employee     Employee?          @relation("OnboardingEmployee", fields: [employeeId], references: [id], onDelete: SetNull)
+  tasks        OnboardingTask[]
+
+  @@index([tenantId, status])
+  @@map("onboarding_cases")
+}
+
+model OnboardingTask {
+  id          String    @id @default(cuid())
+  caseId      String
+  name        String
+  ownerId     String?
+  status      String    @default("Not started")
+  dueDate     DateTime?
+  completedAt DateTime?
+
+  case        OnboardingCase @relation(fields: [caseId], references: [id], onDelete: Cascade)
+
+  @@map("onboarding_tasks")
+}
+
+model OnboardingTemplate {
+  id           String @id @default(cuid())
+  tenantId     String
+  name         String
+  jobFamily    String?
+  tasks        Json
+  durationDays Int    @default(14)
+
+  @@map("onboarding_templates")
+}
+
+// ===========================================================================
+// Performance & learning
+// ===========================================================================
+model ReviewCycle {
+  id          String   @id @default(cuid())
+  tenantId    String
+  name        String
+  periodStart DateTime
+  periodEnd   DateTime
+  status      String   @default("Draft")
+  ratingScale String?
+  visibility  String   @default("Manager + Employee")
+
+  goals       Goal[]
+  reviews     Review[]
+  feedback    Feedback[]
+
+  @@map("review_cycles")
+}
+
+model Goal {
+  id         String   @id @default(cuid())
+  employeeId String
+  cycleId    String?
+  title      String
+  category   String   @default("Personal")
+  weight     Int      @default(10)
+  progress   Int      @default(0)
+  status     String   @default("On track")
+  dueDate    DateTime?
+  alignment  String?
+
+  employee   Employee    @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  cycle      ReviewCycle? @relation(fields: [cycleId], references: [id], onDelete: SetNull)
+  keyResults KeyResult[]
+
+  @@index([employeeId, status])
+  @@map("goals")
+}
+
+model KeyResult {
+  id       String  @id @default(cuid())
+  goalId   String
+  title    String
+  target   String
+  current  String
+  progress Int     @default(0)
+
+  goal     Goal    @relation(fields: [goalId], references: [id], onDelete: Cascade)
+
+  @@map("key_results")
+}
+
+model Review {
+  id             String   @id @default(cuid())
+  cycleId        String
+  employeeId     String
+  managerId      String
+  selfStatus     String   @default("Not started")
+  managerStatus  String   @default("Not started")
+  peerStatus     String?
+  overallRating  Decimal? @db.Decimal(3, 1)
+  summary        String?
+  finalizedAt    DateTime?
+
+  cycle          ReviewCycle @relation(fields: [cycleId], references: [id], onDelete: Cascade)
+  employee       Employee    @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  ratings        Rating[]
+
+  @@unique([cycleId, employeeId])
+  @@map("reviews")
+}
+
+model Feedback {
+  id             String   @id @default(cuid())
+  cycleId        String?
+  fromEmployeeId String
+  toEmployeeId   String
+  type           String   @default("Praise")
+  message        String
+  visibility     String   @default("Shared")
+  createdAt      DateTime @default(now())
+
+  cycle          ReviewCycle? @relation(fields: [cycleId], references: [id], onDelete: SetNull)
+  fromEmployee   Employee    @relation("FeedbackFrom", fields: [fromEmployeeId], references: [id], onDelete: Cascade)
+  toEmployee     Employee    @relation("FeedbackTo", fields: [toEmployeeId], references: [id], onDelete: Cascade)
+
+  @@index([toEmployeeId, createdAt])
+  @@map("feedback")
+}
+
+model Rating {
+  id         String  @id @default(cuid())
+  reviewId   String
+  competency String
+  rating     Decimal @db.Decimal(3, 1)
+  comment    String?
+
+  review     Review  @relation(fields: [reviewId], references: [id], onDelete: Cascade)
+
+  @@map("ratings")
+}
+
+model Course {
+  id              String @id @default(cuid())
+  tenantId        String
+  title           String
+  category        String
+  level           String @default("Beginner")
+  durationMinutes Int    @default(60)
+  lessons         Int    @default(1)
+  instructor      String?
+  rating          Decimal? @db.Decimal(3, 1)
+  description     String?
+  thumbnailColor  String @default("#7c5cfc")
+
+  enrollments     Enrollment[]
+  assessments     Assessment[]
+  certificates    Certificate[]
+
+  @@map("courses")
+}
+
+model Enrollment {
+  id          String    @id @default(cuid())
+  courseId    String
+  employeeId  String
+  progress    Int       @default(0)
+  status      String    @default("Not started")
+  enrolledAt  DateTime  @default(now())
+  completedAt DateTime?
+
+  course      Course    @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  employee    Employee  @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+
+  @@unique([courseId, employeeId])
+  @@map("enrollments")
+}
+
+model Assessment {
+  id           String @id @default(cuid())
+  courseId     String
+  title        String
+  passingScore Int    @default(70)
+  questions    Json?
+
+  course       Course @relation(fields: [courseId], references: [id], onDelete: Cascade)
+
+  @@map("assessments")
+}
+
+model LearningPath {
+  id          String @id @default(cuid())
+  tenantId    String
+  name        String
+  description String?
+  courseIds   Json?
+  hours       Int    @default(0)
+
+  @@map("learning_paths")
+}
+
+model Certificate {
+  id         String    @id @default(cuid())
+  employeeId String
+  courseId   String?
+  credential String    @unique
+  issuedOn   DateTime
+  expiresOn  DateTime?
+
+  employee   Employee  @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  course     Course?   @relation(fields: [courseId], references: [id], onDelete: SetNull)
+
+  @@map("certificates")
+}
+
+// ===========================================================================
+// Expenses & travel
+// ===========================================================================
+model ExpensePolicy {
+  id              String  @id @default(cuid())
+  tenantId        String
+  name            String
+  category        String
+  limitAmount     Decimal @db.Decimal(12, 2)
+  receiptRequired Boolean @default(true)
+  approverRole    String?
+  notes           String?
+
+  @@map("expense_policies")
+}
+
+model ExpenseClaim {
+  id          String    @id @default(cuid())
+  employeeId  String
+  title       String
+  category    String
+  amount      Decimal   @db.Decimal(12, 2)
+  currency    String    @default("INR")
+  status      String    @default("Pending")
+  approverId  String?
+  projectId   String?
+  submittedOn DateTime  @default(now())
+  paidOn      DateTime?
+  paymentRef  String?
+
+  employee    Employee      @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  lines       ExpenseLine[]
+
+  @@index([employeeId, status])
+  @@map("expense_claims")
+}
+
+model ExpenseLine {
+  id          String   @id @default(cuid())
+  claimId     String
+  date        DateTime
+  category    String
+  description String?
+  amount      Decimal  @db.Decimal(12, 2)
+  receiptUrl  String?
+
+  claim       ExpenseClaim @relation(fields: [claimId], references: [id], onDelete: Cascade)
+
+  @@map("expense_lines")
+}
+
+model Advance {
+  id          String   @id @default(cuid())
+  employeeId  String
+  amount      Decimal  @db.Decimal(12, 2)
+  outstanding Decimal  @default(0) @db.Decimal(12, 2)
+  purpose     String?
+  status      String   @default("Open")
+  issuedOn    DateTime @default(now())
+
+  employee    Employee @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+
+  @@map("advances")
+}
+
+model Reimbursement {
+  id          String    @id @default(cuid())
+  tenantId    String
+  batchRef    String    @unique
+  status      String    @default("Draft")
+  totalAmount Decimal   @db.Decimal(14, 2)
+  paidOn      DateTime?
+  exportedAt  DateTime?
+
+  @@map("reimbursements")
+}
+
+// ===========================================================================
+// Helpdesk, assets, documents
+// ===========================================================================
+model Ticket {
+  id           String    @id @default(cuid())
+  tenantId     String
+  subject      String
+  description  String
+  category     String
+  priority     String    @default("Medium")
+  status       String    @default("New")
+  requesterId  String
+  assigneeId   String?
+  group        String?
+  slaDue       DateTime?
+  slaStatus    String    @default("On track")
+  satisfaction Int?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  requester    Employee        @relation(fields: [requesterId], references: [id], onDelete: Cascade)
+  comments     TicketComment[]
+
+  @@index([tenantId, status, priority])
+  @@map("tickets")
+}
+
+model TicketComment {
+  id        String   @id @default(cuid())
+  ticketId  String
+  authorId  String
+  message   String
+  internal  Boolean  @default(false)
+  createdAt DateTime @default(now())
+
+  ticket    Ticket   @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+
+  @@map("ticket_comments")
+}
+
+model KnowledgeArticle {
+  id        String   @id @default(cuid())
+  tenantId  String
+  title     String
+  category  String
+  excerpt   String?
+  body      String?
+  views     Int      @default(0)
+  helpful   Int      @default(0)
+  updatedAt DateTime @updatedAt
+
+  @@map("knowledge_articles")
+}
+
+model PolicyVersion {
+  id            String    @id @default(cuid())
+  tenantId      String
+  policyId      String
+  version       String
+  name          String
+  category      String
+  ownerId       String?
+  effectiveDate DateTime
+  reviewDate    DateTime?
+  audience      String    @default("All employees")
+  required      Boolean   @default(true)
+  contentUrl    String?
+  status        String    @default("Draft")
+  publishedAt   DateTime?
+
+  tenant        Tenant                @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  acknowledgements PolicyAcknowledgement[]
+
+  @@unique([policyId, version])
+  @@index([tenantId, status])
+  @@map("policy_versions")
+}
+
+model PolicyAcknowledgement {
+  id              String   @id @default(cuid())
+  policyVersionId String
+  employeeId      String
+  acknowledgedAt  DateTime @default(now())
+  ip              String?
+
+  policyVersion   PolicyVersion @relation(fields: [policyVersionId], references: [id], onDelete: Cascade)
+  employee        Employee      @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+
+  @@unique([policyVersionId, employeeId])
+  @@map("policy_acknowledgements")
+}
+
+model Asset {
+  id            String    @id @default(cuid())
+  tenantId      String
+  tag           String    @unique
+  name          String
+  type          String
+  model         String?
+  serial        String?   @unique
+  purchaseDate  DateTime?
+  warrantyUntil DateTime?
+  value         Decimal?  @db.Decimal(12, 2)
+  condition     String    @default("Good")
+  status        String    @default("In stock")
+  locationId    String?
+
+  assignments   AssetAssignment[]
+  requests      AssetRequest[]
+
+  @@index([tenantId, status, type])
+  @@map("assets")
+}
+
+model AssetAssignment {
+  id                String    @id @default(cuid())
+  assetId           String
+  employeeId        String
+  assignedAt        DateTime  @default(now())
+  returnedAt        DateTime?
+  acknowledged      Boolean   @default(false)
+  conditionOnIssue  String?
+  conditionOnReturn String?
+
+  asset             Asset     @relation(fields: [assetId], references: [id], onDelete: Cascade)
+  employee          Employee  @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+
+  @@index([employeeId, returnedAt])
+  @@map("asset_assignments")
+}
+
+model AssetRequest {
+  id          String    @id @default(cuid())
+  employeeId  String
+  assetId     String?
+  item        String
+  reason      String?
+  status      String    @default("Pending")
+  approverId  String?
+  requestedOn DateTime  @default(now())
+  decidedAt   DateTime?
+
+  employee    Employee  @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  asset       Asset?    @relation(fields: [assetId], references: [id], onDelete: SetNull)
+
+  @@index([employeeId, status])
+  @@map("asset_requests")
+}
+
+// ===========================================================================
+// Workflow, audit & platform
+// ===========================================================================
+model WorkflowDefinition {
+  id          String   @id @default(cuid())
+  tenantId    String
+  name        String
+  module      String
+  status      String   @default("Active")
+  version     String   @default("v1")
+  description String?
+
+  versions    WorkflowVersion[]
+
+  @@index([tenantId, module])
+  @@map("workflow_definitions")
+}
+
+model WorkflowVersion {
+  id           String    @id @default(cuid())
+  definitionId String
+  version      String
+  steps        Json
+  activeFrom   DateTime  @default(now())
+  activeTo     DateTime?
+
+  definition   WorkflowDefinition @relation(fields: [definitionId], references: [id], onDelete: Cascade)
+  instances    ApprovalInstance[]
+
+  @@unique([definitionId, version])
+  @@map("workflow_versions")
+}
+
+model ApprovalInstance {
+  id                String   @id @default(cuid())
+  tenantId          String
+  workflowVersionId String
+  entityType        String
+  entityId          String
+  status            String   @default("Pending")
+  currentStep       Int      @default(1)
+  createdAt         DateTime @default(now())
+
+  workflowVersion   WorkflowVersion @relation(fields: [workflowVersionId], references: [id], onDelete: Cascade)
+  actions           ApprovalAction[]
+
+  @@index([entityType, entityId])
+  @@map("approval_instances")
+}
+
+model ApprovalAction {
+  id         String   @id @default(cuid())
+  instanceId String
+  step       Int
+  approverId String
+  decision   String
+  note       String?
+  decidedAt  DateTime @default(now())
+
+  instance   ApprovalInstance @relation(fields: [instanceId], references: [id], onDelete: Cascade)
+
+  @@map("approval_actions")
+}
+
+model WorkflowTask {
+  id         String    @id @default(cuid())
+  tenantId   String
+  title      String
+  module     String
+  entityId   String?
+  assigneeId String
+  status     String    @default("Open")
+  dueDate    DateTime?
+  priority   String    @default("Normal")
+  createdAt  DateTime  @default(now())
+
+  @@index([assigneeId, status])
+  @@map("workflow_tasks")
+}
+
+model Notification {
+  id        String   @id @default(cuid())
+  tenantId  String
+  userId    String
+  type      String
+  title     String
+  message   String
+  href      String?
+  read      Boolean  @default(false)
+  createdAt DateTime @default(now())
+
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, read])
+  @@map("notifications")
+}
+
+model Comment {
+  id         String   @id @default(cuid())
+  tenantId   String
+  entityType String
+  entityId   String
+  authorId   String
+  body       String
+  createdAt  DateTime @default(now())
+
+  @@index([entityType, entityId])
+  @@map("comments")
+}
+
+model Attachment {
+  id         String   @id @default(cuid())
+  tenantId   String
+  entityType String
+  entityId   String
+  fileName   String
+  fileUrl    String
+  mimeType   String?
+  size       Int?
+  uploadedBy String
+  createdAt  DateTime @default(now())
+
+  @@index([entityType, entityId])
+  @@map("attachments")
+}
+
+model AuditEvent {
+  id            String   @id @default(cuid())
+  tenantId      String
+  actorId       String?
+  action        String
+  module        String
+  entityType    String?
+  entityId      String?
+  before        Json?
+  after         Json?
+  ip            String?
+  correlationId String?
+  severity      String   @default("info")
+  createdAt     DateTime @default(now())
+
+  tenant        Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, createdAt])
+  @@index([module, severity])
+  @@map("audit_events")
+}
+
+model ImportJob {
+  id          String   @id @default(cuid())
+  tenantId    String
+  type        String
+  fileName    String?
+  status      String   @default("Pending")
+  totalRows   Int      @default(0)
+  successRows Int      @default(0)
+  errorRows   Int      @default(0)
+  errors      Json?
+  createdAt   DateTime @default(now())
+  completedAt DateTime?
+
+  @@map("import_jobs")
+}
+
+model Integration {
+  id         String    @id @default(cuid())
+  tenantId   String
+  name       String
+  category   String
+  status     String    @default("Available")
+  config     Json?
+  lastSyncAt DateTime?
+
+  tenant     Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  webhooks   WebhookEvent[]
+
+  @@index([tenantId, status])
+  @@map("integrations")
+}
+
+model WebhookEvent {
+  id            String   @id @default(cuid())
+  integrationId String
+  eventType     String
+  payload       Json?
+  status        String   @default("Pending")
+  attempts      Int      @default(0)
+  lastAttemptAt DateTime?
+
+  integration   Integration @relation(fields: [integrationId], references: [id], onDelete: Cascade)
+
+  @@index([integrationId, status])
+  @@map("webhook_events")
+}
+
+model ExportJob {
+  id          String   @id @default(cuid())
+  tenantId    String
+  reportId    String?
+  format      String   @default("CSV")
+  status      String   @default("Pending")
+  fileUrl     String?
+  requestedBy String
+  createdAt   DateTime @default(now())
+
+  @@map("export_jobs")
+}
+
+model ReportDefinition {
+  id          String    @id @default(cuid())
+  tenantId    String
+  name        String
+  category    String
+  description String?
+  query       Json?
+  schedule    String    @default("On demand")
+  ownerRole   String?
+  lastRunAt   DateTime?
+
+  @@index([tenantId, category])
+  @@map("report_definitions")
+}
